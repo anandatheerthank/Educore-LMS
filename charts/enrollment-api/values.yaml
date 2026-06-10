@@ -1,0 +1,57 @@
+replicaCount: 2
+
+image:
+  repository: acreducore.azurecr.io/enrollment-api
+  tag: latest
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: false
+  name: enrollment-sa
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+keyVault:
+  name: kv-educore-prod
+  tenantId: "<YOUR-TENANT-ID>"
+
+workloadIdentityClientId: "<ENROLLMENT-MANAGED-IDENTITY-CLIENT-ID>"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 70
+
+securityContext:
+  runAsNonRoot: true
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+
+podSecurityContext:
+  fsGroup: 2000
+
+secretProviderClass:
+  name: enrollment-keyvault-secrets
+
+secrets:
+  - secretName: SqlConnectionString
+    key: SqlConnectionString
+
+  - secretName: AppInsightsConnectionString
+    key: AppInsightsConnectionString
+
+  - secretName: LmsIntegrationApiKey
+    key: LmsIntegrationApiKey

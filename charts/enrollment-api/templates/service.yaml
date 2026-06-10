@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: enrollment-api
+
+  labels:
+    app: enrollment-api
+
+spec:
+  type: {{ .Values.service.type }}
+
+  selector:
+    app: enrollment-api
+
+  ports:
+    - name: http
+      protocol: TCP
+      port: {{ .Values.service.port }}
+      targetPort: {{ .Values.service.targetPort }}

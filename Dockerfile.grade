@@ -1,0 +1,41 @@
+# ============================================================
+# Stage 1 - Build
+# ============================================================
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+
+WORKDIR /src
+
+# Copy project file and restore dependencies
+COPY src/Grade.API/Grade.API.csproj ./Grade.API.csproj
+RUN dotnet restore Grade.API.csproj
+
+# Copy source
+COPY src/Grade.API/ .
+
+# Publish application
+RUN dotnet publish Grade.API.csproj \
+    -c Release \
+    -o /app/publish \
+    --no-restore
+
+# ============================================================
+# Stage 2 - Runtime
+# ============================================================
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+
+WORKDIR /app
+
+# Create non-root user
+RUN addgroup --system appgroup && \
+    adduser --system --ingroup appgroup appuser
+
+# Copy published application
+COPY --from=build /app/publish .
+
+# Security
+USER appuser
+
+ENV ASPNETCORE_URLS=http://+:8080
+EXPOSE 8080
+
+ENTRYPOINT ["dotnet", "Grade.API.dll"]

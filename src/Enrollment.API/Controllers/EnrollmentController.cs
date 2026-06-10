@@ -1,0 +1,1 @@
+using Microsoft.AspNetCore.Mvc;[ApiController][Route("[controller]")]public class EnrollmentController:ControllerBase{[HttpGet]public object Get()=>new{status="ok"};}

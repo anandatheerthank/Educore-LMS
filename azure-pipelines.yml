@@ -1,0 +1,238 @@
+trigger:
+  branches:
+    include:
+      - main
+
+pr:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: educore-prod-vars
+
+  - name: buildId
+    value: $(Build.BuildId)
+
+stages:
+
+# ============================================================================
+# STAGE 1 - BUILD, TEST, DOCKER BUILD & PUSH
+# ============================================================================
+
+- stage: CI
+  displayName: "Build, Test and Push Images"
+
+  jobs:
+
+  - job: BuildAndPush
+    displayName: "Build APIs and Push Images"
+
+    steps:
+
+    - task: UseDotNet@2
+      displayName: "Install .NET SDK"
+
+      inputs:
+        packageType: sdk
+        version: 8.x
+
+    - script: |
+        dotnet restore src/Enrollment.API
+        dotnet build src/Enrollment.API --configuration Release --no-restore
+        dotnet test src/Enrollment.API --configuration Release --no-build
+      displayName: "Build Enrollment API"
+
+    - script: |
+        dotnet restore src/Grade.API
+        dotnet build src/Grade.API --configuration Release --no-restore
+        dotnet test src/Grade.API --configuration Release --no-build
+      displayName: "Build Grade API"
+
+    - task: AzureCLI@2
+      displayName: "Build and Push Docker Images"
+
+      inputs:
+        azureSubscription: sc-azure-educore
+        scriptType: bash
+        scriptLocation: inlineScript
+
+        inlineScript: |
+
+          az acr login --name $(ACR_NAME)
+
+          echo "Building Enrollment API..."
+
+          docker build \
+            -f Dockerfile.enrollment \
+            -t $(ACR_NAME).azurecr.io/$(ENROLLMENT_IMAGE):$(buildId) .
+
+          docker push \
+            $(ACR_NAME).azurecr.io/$(ENROLLMENT_IMAGE):$(buildId)
+
+          echo "Building Grade API..."
+
+          docker build \
+            -f Dockerfile.grade \
+            -t $(ACR_NAME).azurecr.io/$(GRADE_IMAGE):$(buildId) .
+
+          docker push \
+            $(ACR_NAME).azurecr.io/$(GRADE_IMAGE):$(buildId)
+
+# ============================================================================
+# STAGE 2 - DEPLOY TO AKS
+# ============================================================================
+
+- stage: CD
+
+  displayName: "Deploy to AKS"
+
+  dependsOn: CI
+
+  condition: succeeded()
+
+  jobs:
+
+  - deployment: HelmDeployment
+
+    displayName: "Deploy Helm Charts"
+
+    environment: production
+
+    strategy:
+
+      runOnce:
+
+        deploy:
+
+          steps:
+
+          - task: AzureCLI@2
+            displayName: "Get AKS Credentials"
+
+            inputs:
+              azureSubscription: sc-azure-educore
+              scriptType: bash
+              scriptLocation: inlineScript
+
+              inlineScript: |
+
+                az aks get-credentials \
+                  --resource-group $(RESOURCE_GROUP) \
+                  --name $(AKS_CLUSTER_NAME) \
+                  --overwrite-existing
+
+          # ------------------------------------------------------------
+          # Enrollment API
+          # ------------------------------------------------------------
+
+          - task: HelmDeploy@0
+
+            displayName: "Deploy Enrollment API"
+
+            inputs:
+
+              connectionType: None
+
+              command: upgrade
+
+              chartType: FilePath
+
+              chartPath: charts/enrollment-api
+
+              releaseName: enrollment-api
+
+              namespace: $(NAMESPACE)
+
+              install: true
+
+              waitForExecution: true
+
+              overrideValues: |
+                image.tag=$(buildId)
+
+              arguments: >
+                --atomic
+                --timeout 5m
+
+          # ------------------------------------------------------------
+          # Grade API
+          # ------------------------------------------------------------
+
+          - task: HelmDeploy@0
+
+            displayName: "Deploy Grade API"
+
+            inputs:
+
+              connectionType: None
+
+              command: upgrade
+
+              chartType: FilePath
+
+              chartPath: charts/grade-api
+
+              releaseName: grade-api
+
+              namespace: $(NAMESPACE)
+
+              install: true
+
+              waitForExecution: true
+
+              overrideValues: |
+                image.tag=$(buildId)
+
+              arguments: >
+                --atomic
+                --timeout 5m
+
+          # ------------------------------------------------------------
+          # Rollout Validation
+          # ------------------------------------------------------------
+
+          - task: Kubernetes@1
+
+            displayName: "Validate Enrollment Rollout"
+
+            inputs:
+              connectionType: None
+              command: rollout
+
+              arguments: >
+                status deployment/enrollment-api
+                -n $(NAMESPACE)
+                --timeout=180s
+
+          - task: Kubernetes@1
+
+            displayName: "Validate Grade Rollout"
+
+            inputs:
+              connectionType: None
+              command: rollout
+
+              arguments: >
+                status deployment/grade-api
+                -n $(NAMESPACE)
+                --timeout=180s
+
+          # ------------------------------------------------------------
+          # Rollback Information
+          # ------------------------------------------------------------
+
+          - script: |
+
+              echo "Rollback Enrollment API"
+              echo "helm rollback enrollment-api 0 -n $(NAMESPACE)"
+
+              echo ""
+
+              echo "Rollback Grade API"
+              echo "helm rollback grade-api 0 -n $(NAMESPACE)"
+
+            displayName: "Rollback Instructions"

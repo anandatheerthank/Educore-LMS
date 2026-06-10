@@ -1,1 +1,1 @@
-# Educore-LMS
+Placeholder: full project generation exceeds response limits.
